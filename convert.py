@@ -13,6 +13,34 @@ import os
 import logging
 from argparse import ArgumentParser
 import shutil
+import subprocess
+
+
+def resolve_colmap_use_gpu_option(
+    colmap_executable, subcommand, modern_option, legacy_option
+):
+    """Select the COLMAP GPU option name supported by the installed binary."""
+    executable = colmap_executable if colmap_executable else "colmap"
+    resolved = shutil.which(executable) or executable
+    try:
+        result = subprocess.run(
+            [resolved, subcommand, "--help"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        help_text = (result.stdout or "") + "\n" + (result.stderr or "")
+    except OSError:
+        return modern_option
+
+    if f"--{modern_option}" in help_text:
+        return modern_option
+    if f"--{legacy_option}" in help_text:
+        return legacy_option
+    return modern_option
+
 
 # This Python script is based on the shell converter script provided in the MipNerF 360 repository.
 parser = ArgumentParser("Colmap converter")
@@ -31,13 +59,26 @@ use_gpu = 1 if not args.no_gpu else 0
 if not args.skip_matching:
     os.makedirs(args.source_path + "/distorted/sparse", exist_ok=True)
 
+    feat_extraction_gpu_opt = resolve_colmap_use_gpu_option(
+        args.colmap_executable,
+        "feature_extractor",
+        "FeatureExtraction.use_gpu",
+        "SiftExtraction.use_gpu",
+    )
+    feat_matching_gpu_opt = resolve_colmap_use_gpu_option(
+        args.colmap_executable,
+        "exhaustive_matcher",
+        "FeatureMatching.use_gpu",
+        "SiftMatching.use_gpu",
+    )
+
     ## Feature extraction
     feat_extracton_cmd = colmap_command + " feature_extractor "\
         "--database_path " + args.source_path + "/distorted/database.db \
         --image_path " + args.source_path + "/input \
         --ImageReader.single_camera 1 \
         --ImageReader.camera_model " + args.camera + " \
-        --SiftExtraction.use_gpu " + str(use_gpu)
+        --" + feat_extraction_gpu_opt + " " + str(use_gpu)
     exit_code = os.system(feat_extracton_cmd)
     if exit_code != 0:
         logging.error(f"Feature extraction failed with code {exit_code}. Exiting.")
@@ -46,7 +87,7 @@ if not args.skip_matching:
     ## Feature matching
     feat_matching_cmd = colmap_command + " exhaustive_matcher \
         --database_path " + args.source_path + "/distorted/database.db \
-        --SiftMatching.use_gpu " + str(use_gpu)
+        --" + feat_matching_gpu_opt + " " + str(use_gpu)
     exit_code = os.system(feat_matching_cmd)
     if exit_code != 0:
         logging.error(f"Feature matching failed with code {exit_code}. Exiting.")
